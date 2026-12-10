@@ -124,6 +124,8 @@ class DefiLlamaStablecoinProvider:
                 parsed = self._parse_asset(raw)
                 if parsed is not None:
                     assets.append(parsed)
+            if len({asset.asset_id for asset in assets}) != len(assets):
+                return self._unavailable(retrieved_at, "DEFILLAMA_DUPLICATE_ASSET_ID")
             if not assets:
                 raise ValueError("NO_VALID_USD_STABLECOINS")
             return StablecoinSnapshot(

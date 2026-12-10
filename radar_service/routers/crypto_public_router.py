@@ -418,7 +418,10 @@ async def crypto_overview(request: Request) -> HTMLResponse:
     except IntrospectionUnavailableError:
         session = None
     sid = str(session.get("user_id", "")) if session else "anonymous"
-    csrf_token = generate_csrf_token(sid)
+    try:
+        csrf_token = generate_csrf_token(sid) if session else ""
+    except RuntimeError as exc:
+        raise HTTPException(503, "CSRF_AUTHORITY_UNAVAILABLE") from exc
     opps = load_bundled_registry().all()
     seed = load_seed()
     unread = 0

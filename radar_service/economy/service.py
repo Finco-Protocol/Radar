@@ -40,7 +40,7 @@ def _display(value: float | None, unit: str) -> str:
 
 def _trend(value: float | None, previous: float | None) -> str:
     if value is None or previous is None:
-        return "FLAT"
+        return "UNAVAILABLE"
     if value > previous:
         return "UP"
     if value < previous:
@@ -114,8 +114,11 @@ class EconomyDashboardService:
         return observation
 
     def read_dashboard(self) -> dict:
-        with ThreadPoolExecutor(max_workers=self.max_workers) as pool:
-            observations = tuple(pool.map(self._safe_read, SERIES))
+        if self.max_workers == 1:
+            observations = tuple(self._safe_read(definition) for definition in SERIES)
+        else:
+            with ThreadPoolExecutor(max_workers=self.max_workers) as pool:
+                observations = tuple(pool.map(self._safe_read, SERIES))
         by_key = {observation.key: observation for observation in observations}
 
         sections = []

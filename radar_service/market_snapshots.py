@@ -12,6 +12,7 @@ import httpx
 
 from radar_service.crypto.coingecko import CoinGeckoCryptoProvider
 from radar_service.crypto.service import CryptoDashboardService
+from radar_service.crypto.registry import SERIES as CRYPTO_SERIES
 from radar_service.derivatives.hyperliquid import HyperliquidDerivativesProvider
 from radar_service.derivatives.service import DerivativesDashboardService
 from radar_service.stablecoins.defillama import DefiLlamaStablecoinProvider
@@ -20,6 +21,7 @@ from radar_service.stablecoins.service import StablecoinDashboardService
 MAX_BYTES = 512 * 1024
 MAX_SNAPSHOT_AGE = timedelta(minutes=15)
 SCHEMA = "finco.radar.market-dashboards.v1"
+_CRYPTO_TTL_SECONDS = {metric.key: metric.max_staleness_seconds for metric in CRYPTO_SERIES}
 DASHBOARDS = (
     ("crypto", CoinGeckoCryptoProvider, CryptoDashboardService),
     ("stablecoins", DefiLlamaStablecoinProvider, StablecoinDashboardService),
@@ -110,7 +112,8 @@ def collect(path: Path, *, now: datetime | None = None, dashboards=DASHBOARDS) -
         usable = data["state"] != "UNAVAILABLE"
         reason = "PROVIDER_RATE_LIMITED" if backoff.retry_after else data.get("reason")
         if not usable:
-            reason = reason or "PROVIDER_OBSERVATIONS_UNAVAILABLE"
+            causes = {row["reason"] for section in data.get("sections", []) for row in section["rows"] if row["reason"]}
+            reason = reason or (causes.pop() if len(causes) == 1 else "PROVIDER_OBSERVATIONS_UNAVAILABLE")
         entries[key] = {
             "data": data if usable else old.get("data"),
             "collected_at": clock.isoformat() if usable else old.get("collected_at"),
@@ -131,14 +134,56 @@ def collect(path: Path, *, now: datetime | None = None, dashboards=DASHBOARDS) -
     return {key: entry["status"] for key, entry in entries.items()}
 
 
+
+def _rows(data, name, keys):
+    rows = data.get(name)
+    return isinstance(rows, list) and all(isinstance(row, dict) and keys.issubset(row) for row in rows)
+
+
+def _valid_dashboard(key, data):
+    if not isinstance(data, dict):
+        return False
+    if key == "crypto":
+        keys = {"key", "title", "source_url", "value_display", "unit", "change_24h_display",
+                "source_id", "observed_at", "retrieved_at", "state", "reason"}
+        return _rows(data, "sections", {"title", "rows"}) and all(
+            _rows(section, "rows", keys) and all(isinstance(row["key"], str) and row["key"] in _CRYPTO_TTL_SECONDS for row in section["rows"])
+            for section in data["sections"]
+        )
+    if not {"source_url", "retrieved_at"}.issubset(data):
+        return False
+    if key == "stablecoins":
+        return _rows(data, "summary_rows", {"title", "value_display", "price_display", "change_7d_display",
+                                          "source_id", "state"}) and _rows(
+            data, "top_assets", {"symbol", "supply_display", "price_display", "change_7d_display", "asset_id"}
+        )
+    return key == "derivatives" and _rows(data, "assets", {
+        "symbol", "mark_price_display", "oracle_price_display", "funding_bps_display", "basis_bps_display",
+        "open_interest_usd_display", "day_notional_volume_usd_display", "retrieved_at", "state",
+    })
+
 def read_dashboard(key: str, *, now: datetime | None = None) -> dict:
     entry = _load(_path()).get(key)
-    if not isinstance(entry, dict):
+    if not isinstance(entry, dict) or not {"data", "status", "reason", "collected_at"}.issubset(entry):
         return {"data": None, "status": "UNAVAILABLE", "reason": "MARKET_SNAPSHOT_UNAVAILABLE"}
     clock = now or datetime.now(timezone.utc)
     collected = _time(entry["collected_at"])
     if collected is None or collected > clock:
         return {"data": None, "status": "UNAVAILABLE", "reason": entry["reason"] or "INVALID_COLLECTION_TIME"}
+    data = entry["data"]
+    if not _valid_dashboard(key, data):
+        return {"data": None, "status": "UNAVAILABLE", "reason": "MARKET_SNAPSHOT_INVALID"}
+    if key == "crypto":
+        for section in data["sections"]:
+            for row in section["rows"]:
+                if row["state"] == "UNAVAILABLE":
+                    continue
+                stamp = _time(row["observed_at"])
+                if stamp is None or stamp > clock:
+                    row.update(state="UNAVAILABLE", value=None, value_display="—", change_24h=None,
+                               change_24h_display="—", observed_at=None, reason="INVALID_PROVIDER_TIME")
+                elif (clock - stamp).total_seconds() > _CRYPTO_TTL_SECONDS[row["key"]]:
+                    row.update(state="STALE", reason=row["reason"] or "PROVIDER_OBSERVATION_STALE")
     if clock - collected > MAX_SNAPSHOT_AGE:
         return {**entry, "status": "STALE", "reason": entry["reason"] or "MARKET_SNAPSHOT_STALE"}
     return entry

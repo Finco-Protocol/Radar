@@ -13,7 +13,9 @@ from typing import Any, Mapping
 
 from radar_service.rwa.bnb_history import read_r_live_basis_history_summary_readonly
 from radar_service.rwa.r_live_service import R_LIVE_AUTHORITY_POLICY
-from radar_service.rwa.r_live_snapshot_view import build_snapshot_view
+from radar_service.rwa.r_live_snapshot_view import (
+    HISTORY_SOURCE, build_snapshot_view, evaluate_retained_history_state,
+)
 from finco_radar.assets.contracts import normalize_asset_uid
 from finco_radar.authority.r_live_policy import APPROVED_RLIVE_ASSETS
 
@@ -240,6 +242,8 @@ def build_basis_record(row: Mapping[str, Any], policy, *, evaluation_time: datet
             return _unbound(policy, now, "EXACT_IDENTITY_MISMATCH")
 
     row_state = str(row.get("state") or "UNAVAILABLE").upper()
+    if row_state == "AVAILABLE" and row.get("source") == HISTORY_SOURCE:
+        row_state = evaluate_retained_history_state(row, now=now)
     ref = data.get("robinhood_basis") if isinstance(data.get("robinhood_basis"), Mapping) else {}
     tok = data.get("token_reference") if isinstance(data.get("token_reference"), Mapping) else {}
     premium = data.get("b1_0_premium") if isinstance(data.get("b1_0_premium"), Mapping) else {}

@@ -269,3 +269,23 @@ def test_history_liquidity_is_not_reused_across_observation_time(tmp_path):
     summary = history_summary(tmp_path, [point(p, NOW - timedelta(minutes=5), "100", 1)])
     record = build_basis_record(row(), p, evaluation_time=NOW, history=summary)
     assert record["tokenized_observation"]["liquidity"] is None
+
+
+def test_historical_pair_does_not_publish_current_basis_or_liquidity():
+    old = NOW - timedelta(hours=3)
+    retained = row(ref_at=old, tok_at=old)
+    retained["source"] = "CANONICAL_B1_3_HISTORY"
+    retained["snapshot"] = {"collected_at": old.isoformat(), "evidence_digest": "test-history-digest"}
+    retained["data"]["freshness"] = {
+        "block_timestamp": old.isoformat(),
+        "last_pool_activity_at": old.isoformat(),
+    }
+    out = build_basis_record(retained, policy(), evaluation_time=NOW,
+                             history={"latest_observation": {
+                                 "effective_evidence_at": old.isoformat(),
+                                 "liquidity": {"value": "1000", "unit": "USD", "source": "FIXTURE"},
+                             }})
+    assert out["evaluation_status"] == "STALE"
+    assert out["tokenized_observation"]["value"] == "101"
+    assert out["tokenized_observation"]["liquidity"] is None
+    assert out["basis"]["basis_bps"] is None

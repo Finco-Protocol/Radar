@@ -7,10 +7,12 @@ Yield mathematics and never enables execution.
 """
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 import json
 import os
+from threading import BoundedSemaphore
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -502,6 +504,10 @@ async def yield_explore(
     from finco_yield.watchlist import list_watchlist_items
 
     user = _request_user(request)
+    try:
+        csrf_token = generate_csrf_token(user.user_id) if user else ""
+    except RuntimeError as exc:
+        raise HTTPException(503, "CSRF_AUTHORITY_UNAVAILABLE") from exc
     saved_uids = (set(watchlist_item["opportunity_uid"]
                       for watchlist_item in list_watchlist_items(user.user_id))
                   if user else set())
@@ -516,7 +522,7 @@ async def yield_explore(
             "market_summary": market_summary,
             "saved_uids": saved_uids,
             "user": user,
-            "csrf_token": generate_csrf_token(user.user_id if user else ""),
+            "csrf_token": csrf_token,
             "source_status": source_status,
             "research_mode": research_mode,
             "hidden_reference_count": hidden_reference_count,
@@ -693,6 +699,10 @@ def _position_scan_view(scan) -> tuple[list[dict], str | None]:
     return positions_view, "POSITIONS_UNAVAILABLE_NOT_CONFIGURED"
 
 
+_POSITION_SCAN_SLOTS = BoundedSemaphore(2)
+
+
+@router.post("/monitor/positions", response_class=HTMLResponse)
 @router.get("/monitor", response_class=HTMLResponse)
 async def yield_monitor(request: Request):
     """Read-only Wallet Monitor. It is NOT yield.alerts.
@@ -719,14 +729,23 @@ async def yield_monitor(request: Request):
 
     positions_view: list[dict] = []
     positions_error: str | None = None
-    if wallet:
+    scan_requested = request.method == "POST"
+    if wallet and scan_requested:
+        from radar_service.rate_limit import enforce
+
+        failure = _enforce_csrf(request, await request.form()) or enforce(request, "yield_wallet_positions")
+        if failure is not None:
+            return failure
+        if not _POSITION_SCAN_SLOTS.acquire(blocking=False):
+            return JSONResponse({"state": "SERVICE_BUSY", "reason": "POSITION_SCAN_CAPACITY"}, status_code=429,
+                                headers={"Retry-After": "5", "Cache-Control": "no-store"})
         try:
-            scan = await detect_positions_scan(
-                _active()[0],
-                wallet_address=wallet["wallet_address"],
+            scan = await asyncio.wait_for(
+                detect_positions_scan(_active()[0], wallet_address=wallet["wallet_address"]),
+                timeout=15,
             )
             positions_view, positions_error = _position_scan_view(scan)
-        except OnchainReadError as exc:
+        except (OnchainReadError, TimeoutError) as exc:
             _log_authority_unavailable("position_scan", exc)
             positions_error = "POSITIONS_UNAVAILABLE_RPC"
         except (sqlite3.Error, OSError) as exc:
@@ -734,6 +753,8 @@ async def yield_monitor(request: Request):
             # Registry data defects (ValueError) propagate visibly.
             _log_authority_unavailable("position_scan", exc)
             positions_error = "POSITIONS_UNAVAILABLE"
+        finally:
+            _POSITION_SCAN_SLOTS.release()
 
     if wallet_error == "WALLET_STORE_UNAVAILABLE":
         info = "The wallet store is currently unavailable, so no wallet state is shown."
@@ -781,12 +802,14 @@ async def yield_monitor(request: Request):
             "info": info,
             "positions": positions_view,
             "positions_error": positions_error,
+            "scan_requested": scan_requested,
             "access": access,
             "watchlist": watchlist_items,
             "watchlist_state": watchlist_state["state"],
             "watchlist_count": watchlist_state["count"],
             "csrf_token": generate_csrf_token(user.user_id if user else ""),
         },
+        headers={"Cache-Control": "no-store"},
     )
 
 

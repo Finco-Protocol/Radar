@@ -12,6 +12,7 @@ from radar_service.rwa.r_live_snapshot_view import (
     STATE_AVAILABLE,
     STATE_STALE,
     build_snapshot_view,
+    evaluate_retained_history_state,
     reevaluate_snapshot_row,
 )
 
@@ -86,16 +87,7 @@ def _reference(row: dict, policy: RLiveAssetPolicy, now: datetime):
     basis = _metric(data.get("robinhood_basis"), now)
     state = row["state"]
     if row["source"] == HISTORY_SOURCE:
-        # The timer publishes the exact-key B1.3 ledger. Apply the same
-        # evidence-clock policy as the latest snapshot to those observations.
-        evaluated = reevaluate_snapshot_row({
-            "canonical_id": row["canonical_id"],
-            "state": STATE_AVAILABLE,
-            "payload": {"data": data},
-            "collected_at": snapshot["collected_at"],
-            "evidence_digest": digest,
-        }, now=now)
-        state = STATE_AVAILABLE if evaluated["state"] == STATE_AVAILABLE else STATE_STALE
+        state = evaluate_retained_history_state(row, now=now)
     return PersistedReference(
         state,
         row["source"], snapshot["collected_at"], int((now - collected).total_seconds()),

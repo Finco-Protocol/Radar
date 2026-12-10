@@ -22,10 +22,18 @@
 
 <section class="y-section" data-testid="monitor-positions">
   <h2>Positions</h2>
+  {% if wallet %}
+  <form method="post" action="/yield/monitor/positions">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button class="y-btn-ghost" type="submit">Scan wallet positions</button>
+  </form>
+  {% endif %}
   {% if wallet_error %}
   <p class="y-warn" data-testid="positions-unavailable">Positions are temporarily unavailable ({{ wallet_error }}). No balance has been assumed — unavailable is not zero.</p>
   {% elif not wallet %}
   <p class="y-empty" data-testid="positions-no-wallet">Link and verify a wallet to see your on-chain vault positions. Nothing is scanned without a verified wallet.</p>
+  {% elif not scan_requested %}
+  <p class="y-note">Scan your verified wallet to retrieve current positions.</p>
   {% elif positions_error %}
   <p class="y-warn" data-testid="positions-unavailable">Position scan partially unavailable ({{ positions_error }}). Detected positions below are factual; unavailable chains are not counted as empty.</p>
     {% if positions %}

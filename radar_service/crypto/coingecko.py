@@ -63,7 +63,9 @@ class CoinGeckoCryptoProvider:
         retrieved_at: datetime,
         observed_at: datetime,
     ) -> CryptoState:
-        age = max(0.0, (retrieved_at - observed_at).total_seconds())
+        age = (retrieved_at - observed_at).total_seconds()
+        if age < 0:
+            return CryptoState.UNAVAILABLE
         return (
             CryptoState.FRESH
             if age <= definition.max_staleness_seconds
@@ -99,11 +101,14 @@ class CoinGeckoCryptoProvider:
         observed_at: datetime,
         retrieved_at: datetime,
     ) -> CryptoObservation:
+        state = self._state(definition, retrieved_at, observed_at)
+        if state is CryptoState.UNAVAILABLE:
+            return self._unavailable(definition, retrieved_at, "COINGECKO_FUTURE_OBSERVATION")
         if change_24h is not None:
             change_24h = self._finite(change_24h)
         return CryptoObservation(
             key=definition.key,
-            state=self._state(definition, retrieved_at, observed_at),
+            state=state,
             value=self._finite(value),
             change_24h=change_24h,
             observed_at=observed_at,
@@ -168,42 +173,28 @@ class CoinGeckoCryptoProvider:
         payload: dict,
         retrieved_at: datetime,
     ) -> CryptoObservation:
-        bitcoin = payload.get("bitcoin")
-        ethereum = payload.get("ethereum")
-        if not isinstance(bitcoin, dict) or not isinstance(ethereum, dict):
-            raise ValueError("MAJOR_ASSET_PRICE_DATA_MISSING")
+        def leg(id_: str) -> tuple[dict, datetime, float]:
+            row = payload.get(id_)
+            if not isinstance(row, dict):
+                raise ValueError("ASSET_PRICE_DATA_MISSING")
+            observed = self._timestamp(row.get("last_updated_at"))
+            price = self._finite(row["usd"])
+            if price <= 0:
+                raise ValueError("INVALID_ASSET_PRICE")
+            return row, observed, price
 
-        btc_observed = self._timestamp(bitcoin.get("last_updated_at"))
-        eth_observed = self._timestamp(ethereum.get("last_updated_at"))
-        if definition.key == "btc_price_usd":
-            return self._observation(
-                definition,
-                value=bitcoin["usd"],
-                change_24h=bitcoin.get("usd_24h_change"),
-                observed_at=btc_observed,
-                retrieved_at=retrieved_at,
-            )
-        if definition.key == "eth_price_usd":
-            return self._observation(
-                definition,
-                value=ethereum["usd"],
-                change_24h=ethereum.get("usd_24h_change"),
-                observed_at=eth_observed,
-                retrieved_at=retrieved_at,
-            )
-        if definition.key == "eth_btc_ratio":
-            btc = self._finite(bitcoin["usd"])
-            eth = self._finite(ethereum["usd"])
-            if btc == 0:
-                raise ValueError("ZERO_BTC_PRICE")
-            observed_at = min(btc_observed, eth_observed)
-            return self._observation(
-                definition,
-                value=eth / btc,
-                change_24h=None,
-                observed_at=observed_at,
-                retrieved_at=retrieved_at,
-            )
+        key = definition.key
+        if key in ("btc_price_usd", "eth_price_usd"):
+            row, observed, price = leg("bitcoin" if key == "btc_price_usd" else "ethereum")
+            return self._observation(definition, value=price, change_24h=row.get("usd_24h_change"),
+                                     observed_at=observed, retrieved_at=retrieved_at)
+        if key == "eth_btc_ratio":
+            _, btc_observed, btc = leg("bitcoin")
+            _, eth_observed, eth = leg("ethereum")
+            if max(btc_observed, eth_observed) > retrieved_at:
+                return self._unavailable(definition, retrieved_at, "COINGECKO_FUTURE_OBSERVATION")
+            return self._observation(definition, value=eth / btc, change_24h=None,
+                                     observed_at=min(btc_observed, eth_observed), retrieved_at=retrieved_at)
         raise ValueError("UNSUPPORTED_SIMPLE_PRICE_METRIC")
 
     def read_all(
@@ -251,6 +242,7 @@ class CoinGeckoCryptoProvider:
         finally:
             client.close()
 
+        retrieved_at = self.now()
         observations: list[CryptoObservation] = []
         for definition in definitions:
             try:

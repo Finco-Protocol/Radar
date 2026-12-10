@@ -28,6 +28,10 @@ def test_catalog_navigation_and_static_assets(monkeypatch):
     assert "Previous page" not in page
     assert "No identities match" in client.get("/radar/tokenized?q=not-a-market-identity").text
     assert client.get("/yield/monitor").status_code == 401
+    monkeypatch.setenv("FINCO_ENV", "production")
+    monkeypatch.delenv("FINCO_RADAR_CSRF_SECRET", raising=False)
+    assert client.get("/yield").status_code == 200
+    assert client.get("/crypto").status_code == 200
     assert client.get("/internal/v1/auth/introspect").status_code == 404
     assert client.get("/api/v1/radar/session-context").status_code == 401
 
@@ -63,7 +67,7 @@ def test_fred_refresh_retains_latest_period_and_preserves_same_period_revisions(
     last_good = StoredEconomyProvider().read(metric)
     assert last_good.reason == "FRED_OBSERVATION_PERIOD_REGRESSED"
     assert last_good.period == revised.period and last_good.value == revised.value
-    assert len(calls) == 3 * len(SERIES)
+    assert len(calls) == 3 * (len(SERIES) + 1)
 
 
 def test_market_collection_respects_retry_after_across_cycles(tmp_path, monkeypatch):
@@ -90,7 +94,9 @@ def test_market_collection_respects_retry_after_across_cycles(tmp_path, monkeypa
         def read_dashboard(self):
             with self.provider.client as client:
                 response = client.get("https://example.test/observations")
-            return {"state": "AVAILABLE" if response.status_code == 200 else "UNAVAILABLE"}
+            return {"state": "AVAILABLE" if response.status_code == 200 else "UNAVAILABLE",
+                    "source_url": "https://example.test", "retrieved_at": clock.isoformat(),
+                    "summary_rows": [], "top_assets": []}
 
     def mock_client(**options):
         return create_client(transport=httpx.MockTransport(Provider.response), trust_env=False, **options)
@@ -107,3 +113,38 @@ def test_market_collection_respects_retry_after_across_cycles(tmp_path, monkeypa
     assert calls == ["/observations", "/observations"]
     assert collect(path, now=clock + timedelta(minutes=15), dashboards=dashboards) == {"stablecoins": "AVAILABLE"}
     assert len(calls) == 3
+
+
+def test_coingecko_invalid_or_missing_companion_leg_does_not_spoil_valid_prices():
+    from radar_service.crypto.coingecko import CoinGeckoCryptoProvider
+    from radar_service.crypto.registry import SERIES as CRYPTO_SERIES
+
+    now = datetime.now(timezone.utc)
+    payload = {"bitcoin": {"usd": 42, "last_updated_at": int(now.timestamp())}}
+    provider = CoinGeckoCryptoProvider(
+        api_key="fixture", now=lambda: now,
+        client_factory=lambda: httpx.Client(transport=httpx.MockTransport(
+            lambda _request: httpx.Response(200, json=payload))),
+    )
+    definitions = tuple(d for d in CRYPTO_SERIES if d.source_endpoint == "/simple/price")
+    readings = {reading.key: reading for reading in provider.read_all(definitions)}
+    assert readings["btc_price_usd"].value == 42
+    assert readings["eth_btc_ratio"].value is None
+
+    payload["ethereum"] = {"usd": 2, "last_updated_at": int(now.timestamp())}
+    payload["bitcoin"]["last_updated_at"] += 86_400
+    readings = {reading.key: reading for reading in provider.read_all(definitions)}
+    assert readings["btc_price_usd"].value is None
+    assert readings["btc_price_usd"].reason == "COINGECKO_FUTURE_OBSERVATION"
+    assert readings["eth_price_usd"].value == 2
+    assert readings["eth_btc_ratio"].value is None
+
+
+def test_malformed_market_snapshot_does_not_return_server_error(tmp_path, monkeypatch):
+    snapshot = tmp_path / "markets.json"
+    snapshot.write_text('{"schema":"finco.radar.market-dashboards.v1","dashboards":{"crypto":{}}}')
+    monkeypatch.setenv("FINCO_RADAR_MARKET_SNAPSHOT_PATH", str(snapshot))
+    client = TestClient(create_radar_service_app())
+    response = client.get("/radar/crypto")
+    assert response.status_code == 200
+    assert "MARKET_SNAPSHOT_UNAVAILABLE" in response.text

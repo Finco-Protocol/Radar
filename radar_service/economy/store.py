@@ -31,7 +31,7 @@ def _read(path: Path | None) -> dict:
             return {}
         data = json.loads(raw)
         if data.get("schema") == "finco.radar.economy.v1" and isinstance(data.get("series"), dict):
-            return data["series"]
+            return data
     except (OSError, ValueError, AttributeError):
         pass
     return {}
@@ -67,7 +67,7 @@ def _trusted(row, definition, now) -> EconomyObservation | None:
 class StoredEconomyProvider:
     def __init__(self):
         self.now = datetime.now(timezone.utc)
-        self.rows = _read(store_path())
+        self.rows = _read(store_path()).get("series", {})
 
     def read(self, definition):
         observation = _trusted(self.rows.get(definition.key), definition, self.now)
@@ -88,11 +88,21 @@ class StoredEconomyProvider:
 def refresh(path: Path, provider: FredEconomyProvider) -> dict[str, int]:
     """Publish a complete file in one replace. The systemd unit holds the writer lock."""
     previous = _read(path)
+    old_series = previous.get("series", {})
     rows = {}
     counts = {"fetched": 0, "stale": 0, "unavailable": 0}
-    for definition in SERIES:
+    try:
+        retry_after = datetime.fromisoformat(previous["retry_after"])
+        if retry_after.tzinfo is not None and retry_after > provider.now():
+            return {"fetched": 0, "stale": sum(isinstance(row, dict) and row.get("state") == "STALE" for row in old_series.values()),
+                    "unavailable": sum(isinstance(row, dict) and row.get("state") == "UNAVAILABLE" for row in old_series.values())}
+    except (KeyError, TypeError, ValueError):
+        pass
+    from finco_yield.treasury import TREASURY_SERIES
+
+    for definition in (*SERIES, TREASURY_SERIES):
         observation = provider.read(definition)
-        last_good = _trusted(previous.get(definition.key), definition, observation.retrieved_at)
+        last_good = _trusted(old_series.get(definition.key), definition, observation.retrieved_at)
         if last_good and last_good.period and observation.period and observation.period < last_good.period:
             observation = replace(last_good, state=EconomyState.STALE, reason="FRED_OBSERVATION_PERIOD_REGRESSED")
             counts["stale"] += 1
@@ -109,7 +119,11 @@ def refresh(path: Path, provider: FredEconomyProvider) -> dict[str, int]:
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as handle:
         temp = Path(handle.name)
         try:
-            json.dump({"schema": "finco.radar.economy.v1", "series": rows}, handle, allow_nan=False)
+            json.dump({
+                "schema": "finco.radar.economy.v1",
+                "series": rows,
+                "retry_after": provider.retry_after.isoformat() if provider.retry_after else None,
+            }, handle, allow_nan=False)
             handle.flush()
             os.fsync(handle.fileno())
             os.replace(temp, path)

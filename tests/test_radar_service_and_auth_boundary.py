@@ -494,7 +494,22 @@ def test_authenticated_yield_routes_csrf_and_fail_closed_503(monkeypatch, tmp_pa
     r_acc = client.get("/yield/access.json")
     assert r_acc.status_code == 200
     assert r_acc.json()["resources"]["yield.history"]["decision"] == "ALLOW"
+    from finco_yield import web as yield_web
+    scan_calls = []
+
+    async def scan_unavailable(registry, *, wallet_address):
+        scan_calls.append(wallet_address)
+        raise yield_web.OnchainReadError("CONTROLLED_RPC_UNAVAILABLE")
+
+    monkeypatch.setattr(yield_web, "detect_positions_scan", scan_unavailable)
     assert client.get("/yield/monitor").status_code == 200
+    assert scan_calls == []
+    assert client.post("/yield/monitor/positions").status_code == 403
+    response = client.post("/yield/monitor/positions", data={"csrf_token": generate_csrf_token("u-yield-1")})
+    assert response.status_code == 200
+    assert "POSITIONS_UNAVAILABLE_RPC" in response.text
+    assert len(scan_calls) == 1
+
 
     # Watchlist mutation requires valid user-bound CSRF token
     r_list = client.get("/api/v1/crypto/yield")

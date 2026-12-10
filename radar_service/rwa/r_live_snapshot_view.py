@@ -217,6 +217,18 @@ def reevaluate_snapshot_row(stored: dict, *, now: datetime | None = None) -> dic
                            "quote_feed_age_seconds": quote_age})
 
 
+
+def evaluate_retained_history_state(row: dict, *, now: datetime) -> str:
+    """Apply the current evidence window to a B1.3 point at its original clocks."""
+    evaluated = reevaluate_snapshot_row({
+        "canonical_id": row["canonical_id"],
+        "state": STATE_AVAILABLE,
+        "payload": {"data": row.get("data") or {}},
+        "collected_at": row["snapshot"]["collected_at"],
+        "evidence_digest": row["snapshot"]["evidence_digest"],
+    }, now=now)
+    return STATE_AVAILABLE if evaluated["state"] == STATE_AVAILABLE else STATE_STALE
+
 def _view_row(stored: dict, data: dict, state: str, *, now: datetime,
               reason: str | None = None, ages: dict | None = None) -> dict:
     collected_at = stored.get("collected_at")
