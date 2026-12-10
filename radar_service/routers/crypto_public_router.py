@@ -429,12 +429,15 @@ async def crypto_overview(request: Request) -> HTMLResponse:
                 (sid,),
             ).fetchone()
             unread = int(row["c"]) if row else 0
+    from radar_service.catalog_web import templates
+    navigation = templates.get_template("partials/_radar_navigation.html").render()
     html = (
         "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
-        "<title>FINCO Crypto Overview</title></head>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        "<link rel='stylesheet' href='/static/css/navigation.css'>"
+        "<title>FINCO Account &amp; access</title></head>"
         f"<body data-csrf='{csrf_token}' data-authenticated='{str(bool(session)).lower()}'>"
-        "<header><h1>FINCO Crypto Terminal</h1>"
-        "<nav><a href='/crypto'>Overview</a> | <a href='/yield'>Yield</a> | <a href='/radar'>Radar</a></nav></header>"
+        f"{navigation}<header><h1>Account &amp; access</h1></header>"
         f"<main><section><h2>Market Coverage</h2><p>Tokenized venues: {len(seed.get('representations', []))}</p>"
         f"<p>Yield opportunities: {len(opps)}</p><p>Unread alerts: {unread}</p></section></main></body></html>"
     )

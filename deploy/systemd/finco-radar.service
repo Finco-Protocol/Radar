@@ -4,8 +4,8 @@ After=network.target
 
 [Service]
 Type=simple
-User=finco
-Group=finco
+User=finco-radar
+Group=finco-radar
 WorkingDirectory=/opt/finco_radar
 EnvironmentFile=/etc/finco/radar.env
 ExecStart=/opt/finco_radar/.venv/bin/uvicorn radar_service.app:app --host 127.0.0.1 --port 8010 --workers 2

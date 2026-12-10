@@ -167,6 +167,8 @@ def _parse_rows(rows) -> list[dict]:
             body = json.loads(payload)
         except json.JSONDecodeError:
             continue  # corrupt row is never served; fail closed per asset
+        if not isinstance(body, dict) or body.get("canonical_id") != canonical_id or body.get("state") != state:
+            continue
         if hashlib.sha256(
             json.dumps(body, sort_keys=True, separators=(",", ":"),
                        ensure_ascii=False).encode("utf-8")

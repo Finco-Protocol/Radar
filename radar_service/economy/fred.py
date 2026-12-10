@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import math
 import os
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from typing import Callable
 
 import httpx
@@ -36,6 +37,7 @@ class FredEconomyProvider:
         self.timeout_seconds = timeout_seconds
         self.client_factory = client_factory
         self.now = now or (lambda: datetime.now(timezone.utc))
+        self.retry_after: datetime | None = None
 
     def _client(self) -> httpx.Client:
         if self.client_factory is not None:
@@ -59,6 +61,8 @@ class FredEconomyProvider:
             if math.isfinite(value):
                 rows.append((period, value))
         rows.sort(key=lambda item: item[0])
+        if len({period for period, _ in rows}) != len(rows):
+            raise ValueError("DUPLICATE_FRED_PERIOD")
         return rows
 
     @staticmethod
@@ -93,6 +97,9 @@ class FredEconomyProvider:
             # year-over-year readings without asking FRED to calculate them.
             if len(rows) < 13:
                 raise ValueError("INSUFFICIENT_OBSERVATIONS_FOR_YOY")
+            month_indices = [period.year * 12 + period.month for period, _ in rows[-14:]]
+            if any(b - a != 1 for a, b in zip(month_indices, month_indices[1:])):
+                raise ValueError("NONCONTIGUOUS_FRED_MONTHS")
             base = rows[-13][1]
             if base == 0:
                 raise ValueError("ZERO_BASE_FOR_YOY")
@@ -134,6 +141,9 @@ class FredEconomyProvider:
         if not self.api_key:
             return self._unavailable(definition, retrieved_at, "FRED_API_KEY_NOT_CONFIGURED")
 
+        if self.retry_after is not None and retrieved_at < self.retry_after:
+            return self._unavailable(definition, retrieved_at, "FRED_RATE_LIMITED")
+
         try:
             client = self._client()
             try:
@@ -147,6 +157,17 @@ class FredEconomyProvider:
                         "limit": 30,
                     },
                 )
+                if response.status_code == 429:
+                    retry = response.headers.get("Retry-After", "")
+                    try:
+                        delay = timedelta(seconds=int(retry))
+                    except (OverflowError, ValueError):
+                        try:
+                            delay = parsedate_to_datetime(retry) - retrieved_at
+                        except (TypeError, ValueError):
+                            delay = timedelta(minutes=5)
+                    self.retry_after = retrieved_at + max(delay, timedelta(minutes=1))
+                    return self._unavailable(definition, retrieved_at, "FRED_RATE_LIMITED")
                 response.raise_for_status()
                 payload = response.json()
             finally:
@@ -155,6 +176,8 @@ class FredEconomyProvider:
             rows = self._valid_observations(payload)
             value, previous, period = self._transform(definition, rows)
             age_days = (retrieved_at.date() - period).days
+            if age_days < 0:
+                raise ValueError("FUTURE_FRED_PERIOD")
             state = (
                 EconomyState.FRESH
                 if age_days <= definition.max_staleness_days

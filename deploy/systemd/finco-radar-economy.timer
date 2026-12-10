@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh FINCO Radar FRED observations hourly
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+RandomizedDelaySec=60
+Unit=finco-radar-economy.service
+
+[Install]
+WantedBy=timers.target

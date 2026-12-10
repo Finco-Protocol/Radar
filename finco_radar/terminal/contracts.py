@@ -10,6 +10,7 @@ from typing import Any
 
 class TerminalStatus(str, Enum):
     TERMINAL_OK = "TERMINAL_OK"
+    TERMINAL_REFERENCE_ONLY = "TERMINAL_REFERENCE_ONLY"
     TERMINAL_INPUT_INVALID = "TERMINAL_INPUT_INVALID"
     TERMINAL_IDENTITY_MISMATCH = "TERMINAL_IDENTITY_MISMATCH"
     TERMINAL_EVIDENCE_INVALID = "TERMINAL_EVIDENCE_INVALID"
@@ -24,10 +25,10 @@ class TerminalError(ValueError):
 
 @dataclass(frozen=True)
 class DisplayValue:
-    raw: str
+    raw: str | None
     display: str
 
-    def to_dict(self) -> dict[str, str]:
+    def to_dict(self) -> dict[str, str | None]:
         return {"raw": self.raw, "display": self.display}
 
 
@@ -252,9 +253,10 @@ class TerminalSnapshot:
     source_signal_snapshot_digest: str
     terminal_snapshot_digest: str
     git_head: str
+    persisted_reference: dict[str, Any] | None = None
 
     def to_evidence_dict(self) -> dict[str, Any]:
-        return {"schemaVersion": "radar-r6-terminal-v1", "status": self.status.value,
+        evidence = {"schemaVersion": "radar-r6-terminal-v1", "status": self.status.value,
                 "generatedAt": self.generated_at.isoformat(), "asset": self.asset.to_dict(),
                 "referencePanel": self.reference_panel.to_dict(),
                 "marketPanel": [x.to_dict() for x in self.market_panel],
@@ -270,3 +272,14 @@ class TerminalSnapshot:
                 "candidateAudit": [x.to_dict() for x in self.candidate_audit],
                 "gitHead": self.git_head,
                 "executionAuthority": "READ_ONLY_NO_WALLET_NO_TRADE"}
+
+        if self.status in (TerminalStatus.TERMINAL_REFERENCE_ONLY, TerminalStatus.TERMINAL_INPUT_INVALID):
+            evidence["boundaries"] = {
+                "referenceStateAuthority": "R4_UNAVAILABLE",
+                "signalAuthority": "R5_UNAVAILABLE",
+                "historyAuthority": "R5_UNAVAILABLE",
+                "terminalAuthority": "R6_PRESENTATION_ONLY",
+            }
+        if self.persisted_reference is not None:
+            evidence["persistedReference"] = self.persisted_reference
+        return evidence

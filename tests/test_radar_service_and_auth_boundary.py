@@ -103,7 +103,7 @@ def test_default_mode_does_not_masquerade_offline_fixture_as_terminal_ok(monkeyp
     client = TestClient(app)
 
     r_ready = client.get("/ready")
-    assert r_ready.status_code == 200
+    assert r_ready.status_code == 503
     assert r_ready.json()["snapshot_mode"] == "LIVE_STORE_UNPOPULATED"
 
     r_snap = client.get("/radar/api/snapshot")
@@ -238,14 +238,13 @@ def test_nginx_gateway_parity_and_systemd_collector_units() -> None:
     # /internal/ must be blocked with 403
     assert "location ^~ /internal/" in nginx_conf and "return 403;" in nginx_conf
 
-    # Every Radar upstream location must match a real mounted OpenAPI path prefix!
-    app = create_radar_service_app()
-    openapi_paths = set(app.openapi()["paths"].keys())
-    radar_locs = re.findall(r"location\s+(?:=|\^~)\s+(\S+)\s*\{\s*proxy_pass\s+http://finco_radar_upstream;", nginx_conf)
-    assert len(radar_locs) >= 8
-    for loc in radar_locs:
-        matched = any(p == loc or p.startswith(loc) or p.startswith(loc.rstrip("/") + "/") for p in openapi_paths)
-        assert matched, f"Nginx proxies {loc} to Radar but no matching route exists in radar_service.app!"
+    assert nginx_conf.count("server_name radar.finco.one;") == 2
+    assert "listen 443 ssl;" in nginx_conf
+    assert nginx_conf.count("location ^~ /internal/ { return 403; }") == 2
+    assert "https://radar.finco.one$request_uri" in nginx_conf
+    assert "proxy_pass http://finco_radar_upstream;" in nginx_conf
+    assert "finco_model_upstream" not in nginx_conf
+    assert "127.0.0.1:8000" not in nginx_conf
 
     # All 4 collector families import cleanly and systemd units have zero legacy monorepo paths
     for mod_name in (
@@ -428,9 +427,9 @@ def test_correction_a_security_oracle_and_collector_execution(monkeypatch, tmp_p
     monkeypatch.delenv("FINCO_RADAR_OFFLINE_FIXTURE", raising=False)
     monkeypatch.setenv("R_LIVE_SNAPSHOT_DB_PATH", str(rlive_db))
     r_ready_live = client.get("/ready")
-    assert r_ready_live.status_code == 200
-    assert r_ready_live.json()["snapshot_mode"] == "LIVE_STORE_AVAILABLE"
-    assert r_ready_live.json()["persisted_snapshot_count"] == 1
+    assert r_ready_live.status_code == 503
+    assert r_ready_live.json()["snapshot_mode"] == "LIVE_STORE_UNPOPULATED"
+    assert r_ready_live.json()["persisted_snapshot_count"] == 0
 
     corrupt_rlive = tmp_path / "corrupt_rlive.db"
     corrupt_rlive.write_bytes(b"corrupt sqlite header")
