@@ -148,3 +148,27 @@ def test_malformed_market_snapshot_does_not_return_server_error(tmp_path, monkey
     response = client.get("/radar/crypto")
     assert response.status_code == 200
     assert "MARKET_SNAPSHOT_UNAVAILABLE" in response.text
+
+
+def test_unavailable_market_row_clears_an_invalid_clock_and_price(tmp_path, monkeypatch):
+    import json
+
+    path = tmp_path / "markets.json"
+    monkeypatch.setenv("FINCO_RADAR_MARKET_SNAPSHOT_PATH", str(path))
+    stamp = datetime.now(timezone.utc).isoformat()
+    row = {
+        "key": "btc_price_usd", "title": "BTC", "source_url": "https://www.coingecko.com/",
+        "value_display": "42", "unit": "USD", "change_24h_display": "—", "source_id": "bitcoin",
+        "observed_at": "bad-clock", "retrieved_at": stamp, "state": "UNAVAILABLE", "reason": "SOURCE_FAILURE",
+    }
+    path.write_text(json.dumps({
+        "schema": "finco.radar.market-dashboards.v1", "dashboards": {"crypto": {
+            "data": {"sections": [{"title": "Major assets", "rows": [row]}]},
+            "status": "PARTIAL", "reason": None, "collected_at": stamp,
+        }},
+    }))
+    result = read_dashboard("crypto")["data"]["sections"][0]["rows"][0]
+    assert result["observed_at"] is None
+    assert result["value_display"] == "—"
+    assert result["reason"] == "SOURCE_FAILURE"
+    assert TestClient(create_radar_service_app()).get("/radar/crypto").status_code == 200

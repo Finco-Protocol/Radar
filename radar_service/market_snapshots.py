@@ -176,12 +176,11 @@ def read_dashboard(key: str, *, now: datetime | None = None) -> dict:
     if key == "crypto":
         for section in data["sections"]:
             for row in section["rows"]:
-                if row["state"] == "UNAVAILABLE":
-                    continue
                 stamp = _time(row["observed_at"])
-                if stamp is None or stamp > clock:
+                if row["state"] == "UNAVAILABLE" or stamp is None or stamp > clock:
+                    reason = row["reason"] if row["state"] == "UNAVAILABLE" else "INVALID_PROVIDER_TIME"
                     row.update(state="UNAVAILABLE", value=None, value_display="—", change_24h=None,
-                               change_24h_display="—", observed_at=None, reason="INVALID_PROVIDER_TIME")
+                               change_24h_display="—", observed_at=None, reason=reason)
                 elif (clock - stamp).total_seconds() > _CRYPTO_TTL_SECONDS[row["key"]]:
                     row.update(state="STALE", reason=row["reason"] or "PROVIDER_OBSERVATION_STALE")
     if clock - collected > MAX_SNAPSHOT_AGE:
