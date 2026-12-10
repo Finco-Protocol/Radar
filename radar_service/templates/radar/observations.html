@@ -12,6 +12,13 @@
 {% include "partials/_radar_navigation.html" %}
 <main>
   <header class="panel"><h1>{{ title }}</h1><p>{{ description }}</p></header>
+  {% if pagination %}
+  <form class="panel" action="/radar/tokenized" method="get">
+    <label for="q">Find an instrument</label>
+    <input id="q" name="q" value="{{ pagination.query }}" maxlength="80">
+    <button type="submit">Search</button>
+  </form>
+  {% endif %}
   {% if reason %}<p class="alert" role="status">{{ reason }}</p>{% endif %}
   {% for heading, items in sections %}
   <section class="panel">
@@ -31,6 +38,13 @@
     </div>
   </section>
   {% endfor %}
+  {% if pagination %}
+  <nav class="panel" aria-label="Tokenized markets pages">
+    {% if pagination.previous %}<a href="{{ pagination.previous }}">Previous page</a>{% endif %}
+    <span>Page {{ pagination.page }}</span>
+    {% if pagination.next %}<a href="{{ pagination.next }}">Next page</a>{% endif %}
+  </nav>
+  {% endif %}
 </main>
 </body>
 </html>

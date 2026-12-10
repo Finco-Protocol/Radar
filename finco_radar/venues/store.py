@@ -104,11 +104,17 @@ def _as_str(value) -> str:
 class VenueMarketStore:
     """Append-only observation store (read/write API, no UI, no HTTP)."""
 
-    def __init__(self, path: str | Path | None = None):
+    def __init__(self, path: str | Path | None = None, *, readonly: bool = False):
         self.path = str(path or default_db_path())
-        self._ensure_schema()
+        self.readonly = readonly
+        if not readonly:
+            self._ensure_schema()
 
     def _connect(self) -> sqlite3.Connection:
+        if self.readonly:
+            conn = sqlite3.connect(Path(self.path).resolve().as_uri() + "?mode=ro", timeout=1.0, uri=True)
+            conn.row_factory = sqlite3.Row
+            return conn
         conn = sqlite3.connect(self.path, timeout=30.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA busy_timeout=30000")

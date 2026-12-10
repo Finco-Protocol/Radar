@@ -21,17 +21,17 @@ python3 -m venv /tmp/radar-ci-venv
 /tmp/radar-ci-venv/bin/pip check
 
 mkdir -p /tmp/radar-isolated-tests/finco_radar/terminal/static
-cp -R tests docs deploy PROVENANCE_FROM_FINCOPROTOCOL.json PROVENANCE_ADAPTATIONS_V2.json pyproject.toml /tmp/radar-isolated-tests/
+cp -R tests docs deploy PROVENANCE_FROM_FINCOPROTOCOL.json PROVENANCE_ADAPTATIONS_V2.json PROVENANCE_CORRECTION_A_V3.json PROVENANCE_CORRECTION_B_V4.json PROVENANCE_CORRECTION_C_V5.json pyproject.toml /tmp/radar-isolated-tests/
 cp finco_radar/terminal/static/radar_terminal.js /tmp/radar-isolated-tests/finco_radar/terminal/static/radar_terminal.js
 
 cd /tmp/radar-isolated-tests
 env -u PYTHONPATH /tmp/radar-ci-venv/bin/python -m pytest -v tests/
 ```
 
-## Running the Standalone Service
-```bash
-FINCO_MODEL_INTERNAL_AUTH_URL=http://127.0.0.1:8000 \
-FINCO_INTERNAL_AUTH_INTROSPECT_TOKEN=<shared-loopback-token> \
-/tmp/radar-ci-venv/bin/uvicorn radar_service.app:app --host 127.0.0.1 --port 8010
-```
-For deterministic offline test fixtures (never for production), set `FINCO_RADAR_OFFLINE_FIXTURE=1`.
+## Standalone runtime
+
+Use `FINCO_RADAR_PUBLIC_ORIGIN` for the public HTTPS origin. User-facing paths and assets stay on the Radar origin. See [Route and source inventory](docs/radar/RADAR01_SURFACES.md) and [deployment and rollback](MIGRATION_AND_ROLLBACK.md) for private environment file names, commands, readiness, and `AUTH_DOMAIN_BLOCKED` status.
+
+The web service reads persisted observations. The two additional timer modules collect FRED observations and configured CoinGecko, DefiLlama and Hyperliquid dashboards. The original four collectors remain separately scheduled.
+
+For deterministic offline development and tests, set `FINCO_RADAR_OFFLINE_FIXTURE=1`. Production and staging ignore the setting.

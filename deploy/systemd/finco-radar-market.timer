@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh standalone public market observations every five minutes
+
+[Timer]
+OnCalendar=*-*-* *:02/5:00
+Persistent=true
+RandomizedDelaySec=20
+Unit=finco-radar-market.service
+
+[Install]
+WantedBy=timers.target

@@ -102,12 +102,12 @@ def _open_venue_store() -> VenueMarketStore | None:
     if not db_path or not Path(db_path).is_file():
         return None
     try:
-        store = VenueMarketStore(db_path)
+        store = VenueMarketStore(db_path, readonly=True)
         # Probe readability immediately so corrupt SQLite fails closed with 503
         store.count()
         return store
     except sqlite3.DatabaseError as exc:
-        raise HTTPException(status_code=503, detail=f"VENUE_STORE_CORRUPT: {exc}") from exc
+        raise HTTPException(status_code=503, detail="VENUE_STORE_CORRUPT") from exc
 
 
 def _read_venue_latest_and_window(canonical_asset_id: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any] | None]:
@@ -121,7 +121,7 @@ def _read_venue_latest_and_window(canonical_asset_id: str) -> tuple[list[dict[st
         window_rows = store.get_window_for_underlying(canonical_asset_id, since=since, until=now)
         ref_row = store.get_latest_reference_for_underlying(canonical_asset_id)
     except sqlite3.DatabaseError as exc:
-        raise HTTPException(status_code=503, detail=f"VENUE_STORE_CORRUPT: {exc}") from exc
+        raise HTTPException(status_code=503, detail="VENUE_STORE_CORRUPT") from exc
     venue_latest_by_id: dict[str, Any] = {}
     eq_ref_row: Any = None
     for row in window_rows:

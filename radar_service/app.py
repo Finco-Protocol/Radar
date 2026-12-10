@@ -39,7 +39,7 @@ from finco_radar.terminal.presenter import reconstruct_terminal_digest
 from finco_radar.terminal.web import ROOT as TERMINAL_ROOT, create_radar_app
 from finco_yield.registry import load_bundled_registry
 from finco_yield.web import router as yield_web_router
-from radar_service.catalog_web import router as catalog_router, templates as catalog_templates
+from radar_service.catalog_web import public_origin, router as catalog_router, templates as catalog_templates
 from radar_service.auth_client import (
     COOKIE_NAME,
     DEMO_COOKIE_NAME,
@@ -229,7 +229,13 @@ def create_radar_service_app(
             else:
                 snapshot_mode = "LIVE_STORE_UNPOPULATED"
 
-        ready = snapshot_mode in ("OFFLINE_FIXTURE", "LIVE_STORE_AVAILABLE")
+        csrf_configured = len(os.getenv("FINCO_RADAR_CSRF_SECRET", "").strip()) >= 16
+        try:
+            origin_configured = bool(public_origin())
+        except ValueError:
+            origin_configured = False
+        dependencies_ready = not _is_staging_or_prod() or (auth_configured and csrf_configured and origin_configured)
+        ready = dependencies_ready and snapshot_mode in ("OFFLINE_FIXTURE", "LIVE_STORE_AVAILABLE")
         return JSONResponse({
             "status": "ready" if ready else "degraded",
             "service": "finco-radar",
@@ -240,6 +246,9 @@ def create_radar_service_app(
             "stale_reference_count": stale_count,
             "auth_authority_configured": auth_configured,
             "snapshot_mode": snapshot_mode,
+            "csrf_configured": csrf_configured,
+            "public_origin_valid": origin_configured,
+            "protected_route_cutover": "AUTH_DOMAIN_BLOCKED",
         }, status_code=200 if ready else 503)
 
     @app.get("/api/v1/radar/assets")
@@ -289,9 +298,10 @@ def create_radar_service_app(
             "user_id": verdict.user_id,
             "tenant_id": verdict.tenant_id,
             "entitlements": list(verdict.entitlements),
+            "entitlement_decisions": verdict.entitlement_decisions,
             "wallet_verified": verdict.wallet_verified,
             "wallet_address": verdict.wallet_address,
-        })
+        }, headers={"Cache-Control": "no-store"})
 
     @app.get("/api/v1.1/radar/bridge-contract")
     def bridge_contract():

@@ -93,7 +93,10 @@ def refresh(path: Path, provider: FredEconomyProvider) -> dict[str, int]:
     for definition in SERIES:
         observation = provider.read(definition)
         last_good = _trusted(previous.get(definition.key), definition, observation.retrieved_at)
-        if observation.state is EconomyState.UNAVAILABLE:
+        if last_good and last_good.period and observation.period and observation.period < last_good.period:
+            observation = replace(last_good, state=EconomyState.STALE, reason="FRED_OBSERVATION_PERIOD_REGRESSED")
+            counts["stale"] += 1
+        elif observation.state is EconomyState.UNAVAILABLE:
             if last_good is not None and last_good.value is not None:
                 observation = replace(last_good, state=EconomyState.STALE, reason=observation.reason)
                 counts["stale"] += 1

@@ -49,6 +49,7 @@ def test_default_terminal_reads_two_persisted_refreshes(tmp_path, monkeypatch):
             assert body["persistedReference"]["token_price"]["observed_at"] == stamp
             assert body["persistedReference"]["collected_at"] == clock.isoformat()
         assert store.write_batch([(AAPL_KEY.canonical_id, "UNAVAILABLE", {})]) == 0
+        assert store.write_batch([(AAPL_KEY.canonical_id, "STALE", {"token_reference": {}})]) == 0
     assert client.get(url).json()["persistedReference"]["token_price"]["observed_at"] == stamp
     assert client.get(f"/radar?asset={AAPL_UID}").status_code == 200
     assert "42.125" in client.get(f"/radar?asset={AAPL_UID}").text
@@ -89,3 +90,16 @@ def test_stale_reference_keeps_price_and_leaves_service_live(tmp_path, monkeypat
     assert body["persistedReference"]["token_price"]["value"] == "42.125"
     assert body["persistedReference"]["token_price"]["observed_at"] == stamp.isoformat()
     assert body["referencePanel"]["officialReferenceBid"]["raw"] is None
+
+
+def test_exact_key_api_detail_and_history_are_live_routes(monkeypatch, tmp_path):
+    monkeypatch.setenv("R_LIVE_SNAPSHOT_DB_PATH", str(tmp_path / "empty.sqlite"))
+    client = TestClient(create_radar_service_app())
+    base = "/api/v1.1/radar/r-live"
+    detail = client.get(f"{base}/{AAPL_KEY.canonical_id}")
+    assert detail.status_code == 200
+    assert detail.json()["state"] == "UNAVAILABLE"
+    assert detail.json()["data"]["economic_asset_uid"] == AAPL_UID
+    assert detail.headers["cache-control"] == "no-store"
+    assert client.get(f"{base}/AAPL").status_code == 404
+    assert client.get(f"{base}/{AAPL_KEY.canonical_id}/history").status_code == 200

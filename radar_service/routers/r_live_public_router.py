@@ -235,32 +235,30 @@ def get_r_live_ranges(uid: str):
 
 
 @router.get("/radar/r-live/{uid}")
-def get_r_live(uid: str, request: Request):
-    """Return R-LIVE exact AssetKey reference data.
+def get_r_live(uid: str):
+    """Read the exact approved asset from persisted reference evidence."""
+    from datetime import datetime, timezone
 
-    Delegates to app.radar_rwa.r_live_service (read-only, zero history writes).
-    UID must be exact canonical_id — no ticker/fuzzy identity.
-    No user session required: R-LIVE is a reference surface.
-    """
-    from radar_service.envelope_schemas import institutional as _svc
-    from radar_service.rate_limit import enforce as _enforce_client
-    limited = _enforce_client(request, "r_live_current")
-    if limited is not None:
-        return limited
-    try:
-        state, data = _svc.get_r_live(uid)
-    except RLiveServiceBusy:
+    from finco_radar.authority.r_live_policy import APPROVED_BY_CANONICAL_ID
+    from radar_service.terminal_reference import read_references
+
+    policy = APPROVED_BY_CANONICAL_ID.get(uid)
+    if policy is None:
         return JSONResponse(
-            status_code=429,
-            content={"state": "SERVICE_BUSY", "reason": R_LIVE_SERVICE_BUSY},
-            headers={**_R_LIVE_CACHE_HEADERS, "Retry-After": "5"},
+            status_code=404,
+            content=InstitutionalEnvelope(state="UNAVAILABLE", data={"reason": "EXACT_ASSETKEY_NOT_APPROVED"}).model_dump(),
+            headers=_R_LIVE_CACHE_HEADERS,
         )
-    try:  # Optional JEV SHADOW observation: enqueue-only, never blocks, never alters this response.
-        from radar_service.rwa.jev_intelligence.shadow import observe as _jev_shadow_observe
-        _jev_shadow_observe(uid, state, data)
-    except Exception:
-        pass
+
+    reference = read_references(now=datetime.now(timezone.utc)).get(policy.economic_asset_uid)
+    data = {
+        "canonical_id": policy.asset_key.canonical_id,
+        "economic_asset_uid": policy.economic_asset_uid,
+        "display_symbol": policy.symbol,
+        "reference": reference.to_dict() if reference else None,
+        "reason": None if reference else "NO_PERSISTED_SNAPSHOT",
+    }
     return JSONResponse(
-        status_code=200,
-        content=InstitutionalEnvelope(state=state, data=data).model_dump(),
+        content=InstitutionalEnvelope(state=reference.state if reference else "UNAVAILABLE", data=data).model_dump(),
+        headers=_R_LIVE_CACHE_HEADERS,
     )
