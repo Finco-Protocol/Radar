@@ -1,6 +1,6 @@
 [Unit]
 Description=Collect FINCO R-LIVE approved-asset premiums every five minutes
-Documentation=https://github.com/Finco-Protocol/FincoProtocol/blob/main/deploy/r_live_collector_v1/README.md
+Documentation=https://github.com/Finco-Protocol/Radar/blob/main/deploy/r_live_collector_v1/README.md
 
 [Timer]
 Unit=finco-r-live-collector.service

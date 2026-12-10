@@ -710,7 +710,10 @@ async def yield_monitor(request: Request):
 
     user = _request_user(request)
     if not user:
-        return RedirectResponse("/login", 302)
+        return _templates.TemplateResponse(
+            request=request, name="yield/auth_required.html", context={},
+            status_code=401, headers={"Cache-Control": "no-store"},
+        )
 
     wallet, wallet_error = _verified_wallet_fail_soft(user)
 
@@ -867,8 +870,6 @@ async def yield_watchlist_save(request: Request, opportunity_uid: str):
     content_type = request.headers.get("content-type") or ""
     is_form = "form" in content_type
     if not user:
-        if is_form:
-            return RedirectResponse("/login", 302)
         return JSONResponse(
             status_code=401,
             content={"state": "UNAVAILABLE", "reason": "WATCHLIST_AUTH_REQUIRED"},
@@ -907,8 +908,6 @@ async def _watchlist_remove(request: Request, opportunity_uid: str):
     content_type = request.headers.get("content-type") or ""
     is_form = "form" in content_type
     if not user:
-        if is_form:
-            return RedirectResponse("/login", 302)
         return JSONResponse(
             status_code=401,
             content={"state": "UNAVAILABLE", "reason": "WATCHLIST_AUTH_REQUIRED"},

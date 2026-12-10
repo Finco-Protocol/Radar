@@ -45,6 +45,9 @@ finco_yield = [
 ]
 radar_service = [
     "rwa/data/*.json",
+    "static/*.css",
+    "static/css/*.css",
+    "static/interaction/*.js",
     "templates/*.html",
     "templates/*/*.html",
     "templates/*/*/*.html",

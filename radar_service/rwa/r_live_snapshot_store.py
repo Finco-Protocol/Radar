@@ -132,7 +132,7 @@ class RLiveSnapshotStore:
                     sort_keys=True, separators=(",", ":"), ensure_ascii=False,
                 ).encode("utf-8")
                 digest = hashlib.sha256(payload).hexdigest()
-                self._conn.execute(
+                changed = self._conn.execute(
                     "INSERT INTO r_live_latest_snapshot "
                     "(canonical_id,state,payload,evidence_digest,collected_at,schema_version) "
                     "VALUES (?,?,?,?,?,?) "
@@ -140,11 +140,13 @@ class RLiveSnapshotStore:
                     "state=excluded.state,payload=excluded.payload,"
                     "evidence_digest=excluded.evidence_digest,"
                     "collected_at=excluded.collected_at,"
-                    "schema_version=excluded.schema_version",
+                    "schema_version=excluded.schema_version "
+                    "WHERE excluded.collected_at >= r_live_latest_snapshot.collected_at "
+                    "AND (excluded.state = 'AVAILABLE' OR r_live_latest_snapshot.state != 'AVAILABLE')",
                     (canonical_id, state, payload.decode("utf-8"), digest, stamp,
                      SNAPSHOT_SCHEMA_VERSION),
                 )
-                written += 1
+                written += changed.rowcount
         return written
 
     def _read(self, canonical_id: str | None = None):
@@ -167,6 +169,8 @@ def _parse_rows(rows) -> list[dict]:
             body = json.loads(payload)
         except json.JSONDecodeError:
             continue  # corrupt row is never served; fail closed per asset
+        if not isinstance(body, dict) or body.get("canonical_id") != canonical_id or body.get("state") != state:
+            continue
         if hashlib.sha256(
             json.dumps(body, sort_keys=True, separators=(",", ":"),
                        ensure_ascii=False).encode("utf-8")

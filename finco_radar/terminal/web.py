@@ -5,7 +5,7 @@ import html
 from pathlib import Path
 from typing import Callable
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -23,7 +23,7 @@ def _chip(value: str) -> str:
     return f'<span class="chip" data-state="{_e(value)}">{_e(value.replace("_", " "))}</span>'
 
 
-def render_terminal_html(snapshot: TerminalSnapshot) -> str:
+def render_terminal_html(snapshot: TerminalSnapshot, *, navigation: str = "") -> str:
     if reconstruct_terminal_digest(snapshot) != snapshot.terminal_snapshot_digest:
         raise ValueError("terminal snapshot digest validation failed")
     template = (ROOT / "templates" / "radar_terminal.html").read_text(encoding="utf-8")
@@ -69,7 +69,31 @@ def render_terminal_html(snapshot: TerminalSnapshot) -> str:
     ) or f'<li>{_e(hist.message)}</li>'
     evidence = html.escape(__import__("json").dumps(snapshot.to_evidence_dict(), indent=2,
                                                     sort_keys=True), quote=False)
+    persisted = ""
+    if reference := snapshot.persisted_reference:
+        price = reference["token_price"]
+        basis = reference["robinhood_basis"]
+        basis_html = (
+            f'<dt>Robinhood basis</dt><dd>{_e(basis["value"])} {_e(basis["unit"])} · '
+            f'{_e(basis["source"])} · observed {_e(basis["observed_at"])} '
+            f'({_e(basis["age_seconds"])} s ago)</dd>' if basis else
+            "<dt>Robinhood basis</dt><dd>Unavailable</dd>"
+        )
+        persisted = (
+            f'<section class="panel"><h2>R-LIVE reference {_chip(reference["state"])}</h2>'
+            f'<dl><dt>Token reference</dt><dd>{_e(price["value"])} {_e(price["unit"])} · '
+            f'{_e(price["source"])} · observed {_e(price["observed_at"])} '
+            f'({_e(price["age_seconds"])} s ago)</dd>{basis_html}'
+            f'<dt>Collection</dt><dd>{_e(reference["collected_at"])} '
+            f'({_e(reference["collection_age_seconds"])} s ago)</dd></dl>'
+            '<p>Indicative token reference. Executable quotes, liquidity and signals require separate evidence.</p></section>'
+        )
+    boundaries = snapshot.to_evidence_dict()["boundaries"]
     replacements = {
+        "__NAVIGATION__": navigation,
+        "__NAV_STYLES__": '<link rel="stylesheet" href="/static/css/navigation.css">' if navigation else "",
+        "__PERSISTED_REFERENCE__": persisted,
+        "__BOUNDARIES__": _e(" · ".join(boundaries.values())),
         "__SYMBOL__": _e(asset.symbol), "__TOKEN_NAME__": _e(asset.token_name),
         "__CANONICAL_KEY__": _e(asset.canonical_key), "__ASSET_UID__": _e(asset.asset_uid),
         "__CONTRACT__": _e(asset.contract_address), "__GENERATED_AT__": _e(snapshot.generated_at.isoformat()),
@@ -96,19 +120,29 @@ def render_terminal_html(snapshot: TerminalSnapshot) -> str:
     return template
 
 
-def create_radar_app(snapshot_provider: Callable[[], TerminalSnapshot]) -> FastAPI:
+def create_radar_app(
+    snapshot_provider: Callable[[], TerminalSnapshot],
+    *,
+    asset_provider: Callable[[str | None], TerminalSnapshot] | None = None,
+    navigation: str = "",
+) -> FastAPI:
     app = FastAPI(title="FINCO Radar R6", docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/radar/static", StaticFiles(directory=ROOT / "static"), name="radar-static")
 
+    def get_snapshot(asset: str | None) -> TerminalSnapshot:
+        return asset_provider(asset) if asset_provider else snapshot_provider()
+
     @app.get("/radar", response_class=HTMLResponse)
-    def terminal() -> str:
-        return render_terminal_html(snapshot_provider())
+    def terminal(asset: str | None = None) -> HTMLResponse:
+        return HTMLResponse(render_terminal_html(get_snapshot(asset), navigation=navigation),
+                            headers={"Cache-Control": "no-store"})
 
     @app.get("/radar/api/snapshot")
-    def snapshot() -> dict:
-        value = snapshot_provider()
+    def snapshot(response: Response, asset: str | None = None) -> dict:
+        value = get_snapshot(asset)
         if reconstruct_terminal_digest(value) != value.terminal_snapshot_digest:
             raise ValueError("terminal snapshot digest validation failed")
+        response.headers["Cache-Control"] = "no-store"
         return value.to_evidence_dict()
 
     @app.get("/radar/api/health")

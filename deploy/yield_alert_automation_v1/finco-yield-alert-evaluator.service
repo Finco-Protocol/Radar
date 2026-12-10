@@ -1,13 +1,13 @@
 [Unit]
 Description=FINCO Yield one-shot background alert evaluation (in-app alerts only)
-Documentation=https://github.com/Finco-Protocol/FincoProtocol/blob/main/deploy/yield_alert_automation_v1/README.md
+Documentation=https://github.com/Finco-Protocol/Radar/blob/main/deploy/yield_alert_automation_v1/README.md
 Wants=network-online.target
 After=network-online.target
 
 [Service]
 Type=oneshot
-User=finco
-Group=finco
+User=finco-radar
+Group=finco-radar
 WorkingDirectory=/opt/finco_radar
 EnvironmentFile=/etc/finco/yield-alert-evaluator.env
 Environment=PYTHONDONTWRITEBYTECODE=1

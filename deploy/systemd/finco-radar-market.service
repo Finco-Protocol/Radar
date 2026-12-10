@@ -1,0 +1,21 @@
+[Unit]
+Description=FINCO Radar public market observations
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=finco-radar
+Group=finco-radar
+WorkingDirectory=/opt/finco_radar
+EnvironmentFile=/etc/finco/radar.env
+EnvironmentFile=/etc/finco/radar-market.env
+StateDirectory=finco/radar
+StateDirectoryMode=0750
+UMask=0077
+ExecStart=/usr/bin/flock -n -E 75 /var/lib/finco/radar/market.lock /opt/finco_radar/.venv/bin/python -m radar_service.market_snapshots
+TimeoutStartSec=90
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true

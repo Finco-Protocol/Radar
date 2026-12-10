@@ -9,7 +9,7 @@
     button.disabled = true;
     button.textContent = "Refreshing…";
     try {
-      const response = await fetch("/radar/api/snapshot", {method: "GET", cache: "no-store"});
+      const response = await fetch("/radar/api/snapshot" + window.location.search, {method: "GET", cache: "no-store"});
       if (!response.ok) throw new Error("Snapshot refresh failed");
       await response.json();
       window.location.reload();

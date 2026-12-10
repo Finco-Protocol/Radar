@@ -1,6 +1,6 @@
 [Unit]
 Description=Evaluate FINCO Yield in-app alerts every ten minutes (3 minutes after the collector)
-Documentation=https://github.com/Finco-Protocol/FincoProtocol/blob/main/deploy/yield_alert_automation_v1/README.md
+Documentation=https://github.com/Finco-Protocol/Radar/blob/main/deploy/yield_alert_automation_v1/README.md
 
 [Timer]
 Unit=finco-yield-alert-evaluator.service
